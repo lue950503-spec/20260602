@@ -17,6 +17,7 @@ let missiles = [];
 let explosions = [];
 let prevMX = 0, prevMY = 0;
 let shooterScore = 0;
+let shooterSpawnTimer = 0;
 
 const CARD_W = 300, CARD_H = 200, CARD_GAP = 40;
 
@@ -37,9 +38,10 @@ function initShooter() {
   particles = []; missiles = []; explosions = []; shockwaves = [];
   shooterScore = 0; arrowAngle = 0; targetArrowAngle = 0;
   mouseIdleFrames = 0; lastMouseX = -1; lastMouseY = -1;
+  shooterSpawnTimer = 0;
   prevMX = mouseX; prevMY = mouseY;
-  for (let i = 0; i < 15; i++) particles.push(new StarParticle(false));
-  for (let i = 0; i < 3;  i++) particles.push(new StarParticle(true));
+  for (let i = 0; i < 8; i++) particles.push(new StarParticle(false));
+  for (let i = 0; i < 2; i++) particles.push(new StarParticle(true));
 }
 
 // ─── Draw 主入口 ─────────────────────────────────────────────
@@ -159,6 +161,12 @@ function drawShooter() {
     for (let j = i + 1; j < particles.length; j++)
       particles[i].checkCollision(particles[j]);
   for (let p of particles) { p.update(); p.display(); }
+
+  // 每 3 秒新增一隻（最多 30 隻）
+  if (++shooterSpawnTimer >= 180) {
+    shooterSpawnTimer = 0;
+    if (particles.length < 30) particles.push(new StarParticle(random() < 0.15));
+  }
 
   // 飛彈
   for (let i = missiles.length - 1; i >= 0; i--) {
@@ -287,10 +295,16 @@ class StarParticle {
     this.r           = random(30, 80);
     this.x           = random(this.r, width - this.r);
     this.y           = random(this.r, height - this.r);
-    this.baseVx      = random(-2, 2);
-    this.baseVy      = random(-2, 2);
-    this.vx          = this.baseVx;
-    this.vy          = this.baseVy;
+    if (gameMode === 'shooter') {
+      let spd = random(3.5, 6.5), ang = random(TWO_PI);
+      this.baseVx = cos(ang) * spd;
+      this.baseVy = sin(ang) * spd;
+    } else {
+      this.baseVx = random(-2, 2);
+      this.baseVy = random(-2, 2);
+    }
+    this.vx = this.baseVx;
+    this.vy = this.baseVy;
     this.color       = isEvil ? '#ff4444' : random(colors);
     this.points      = floor(random(5, 8));
     this.isSurprised = false;
@@ -328,7 +342,7 @@ class StarParticle {
       this.isSurprised = false;
       this.isSleeping  = false;
       this.idleTime    = 0;
-    } else if (d < 120) {
+    } else if (d < 120 && gameMode !== 'shooter') {
       this.isSleeping = false;
       this.idleTime   = 0;
       if (!this.isSurprised) {
