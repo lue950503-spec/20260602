@@ -1,157 +1,315 @@
-// 定義專屬的綠黃色漸層調色盤
 const colors = ['#007f5f', '#2b9348', '#55a630', '#80b918', '#aacc00', '#bfd200', '#d4d700', '#dddf00', '#eeef20', '#ffff3f'];
 let particles = [];
+let shockwaves = [];
+let score = 0;
+let mouseIdleFrames = 0;
+let lastMouseX = -1, lastMouseY = -1;
+const SLEEP_FRAMES = 300; // 5 秒（60fps × 5）
 
 function setup() {
-  // 建立全螢幕畫布，隱藏多餘捲軸
   createCanvas(windowWidth, windowHeight);
-  document.body.style.overflow = 'hidden'; 
-  
-  // 產生 50 個星星物件
-  for (let i = 0; i < 50; i++) {
-    particles.push(new StarParticle());
-  }
+  document.body.style.overflow = 'hidden';
+
+  for (let i = 0; i < 48; i++) particles.push(new StarParticle(false));
+  for (let i = 0; i < 2; i++)  particles.push(new StarParticle(true));
 }
 
 function draw() {
-  background(0); // 黑色畫布背景
-  
+  background(0, 0, 0, 25); // 殘影效果
+
+  // 滑鼠閒置計時
+  if (mouseX === lastMouseX && mouseY === lastMouseY) {
+    mouseIdleFrames++;
+  } else {
+    mouseIdleFrames = 0;
+    lastMouseX = mouseX;
+    lastMouseY = mouseY;
+  }
+
+  // 衝擊波
+  for (let i = shockwaves.length - 1; i >= 0; i--) {
+    shockwaves[i].update();
+    shockwaves[i].display();
+    if (shockwaves[i].isDone()) shockwaves.splice(i, 1);
+  }
+
+  // 碰撞偵測（O n²，50顆星沒問題）
+  for (let i = 0; i < particles.length; i++)
+    for (let j = i + 1; j < particles.length; j++)
+      particles[i].checkCollision(particles[j]);
+
   for (let p of particles) {
     p.update();
     p.display();
   }
+
+  // 分數
+  noStroke();
+  fill(255, 255, 255, 220);
+  textSize(28);
+  textAlign(LEFT, TOP);
+  text(`★ ${score}`, 20, 20);
+
+  // 操作提示
+  fill(255, 255, 255, 90);
+  textSize(13);
+  textAlign(LEFT, BOTTOM);
+  text('點擊星星 +1　點擊紅星 -1　空白處點擊 = 衝擊波　長按 = 吸引', 20, height - 14);
 }
 
-// 隨視窗自動縮放大小
 function windowResized() {
   resizeCanvas(windowWidth, windowHeight);
 }
 
-// 星星粒子類別
-class StarParticle {
-  constructor() {
-    this.r = random(30, 80); // 隨機大小
-    this.x = random(this.r, width - this.r);
-    this.y = random(this.r, height - this.r);
-    
-    // 隨機初始移動速度
-    this.baseVx = random(-2, 2);
-    this.baseVy = random(-2, 2);
-    this.vx = this.baseVx;
-    this.vy = this.baseVy;
-    
-    this.color = random(colors); // 隨機套用色系
-    this.points = floor(random(5, 8)); // 5 到 7 個角的星星
-    this.isSurprised = false;
+function mouseClicked() {
+  // 優先判斷有無點到星星
+  for (let i = particles.length - 1; i >= 0; i--) {
+    let p = particles[i];
+    if (dist(mouseX, mouseY, p.x, p.y) < p.r * 0.9) {
+      score += p.isEvil ? -1 : 1;
+      particles.splice(i, 1);
+      particles.push(new StarParticle(p.isEvil)); // 補充同類
+      return; // 點到星星就不產生衝擊波
+    }
   }
-  
+  shockwaves.push(new Shockwave(mouseX, mouseY));
+}
+
+// ─── 星星類別 ───────────────────────────────────────────────
+class StarParticle {
+  constructor(isEvil) {
+    this.isEvil    = isEvil;
+    this.r         = random(30, 80);
+    this.x         = random(this.r, width - this.r);
+    this.y         = random(this.r, height - this.r);
+    this.baseVx    = random(-2, 2);
+    this.baseVy    = random(-2, 2);
+    this.vx        = this.baseVx;
+    this.vy        = this.baseVy;
+    this.color     = isEvil ? '#ff4444' : random(colors);
+    this.points    = floor(random(5, 8));
+    this.isSurprised = false;
+    this.angle     = random(TWO_PI);
+    this.rotateSpeed = random(-0.025, 0.025) || 0.015; // 避免零
+    this.idleTime  = 0;
+    this.isSleeping = false;
+  }
+
+  checkCollision(other) {
+    let d = dist(this.x, this.y, other.x, other.y);
+    let minD = this.r + other.r;
+    if (d < minD && d > 0.1) {
+      let ang     = atan2(other.y - this.y, other.x - this.x);
+      let overlap = (minD - d) / 2;
+      this.x  -= cos(ang) * overlap;
+      this.y  -= sin(ang) * overlap;
+      other.x += cos(ang) * overlap;
+      other.y += sin(ang) * overlap;
+
+      // 彈性速度交換（沿法線分量）
+      let nx = cos(ang), ny = sin(ang);
+      let dot = (this.vx - other.vx) * nx + (this.vy - other.vy) * ny;
+      if (dot > 0) {
+        this.vx  -= dot * nx * 0.85;
+        this.vy  -= dot * ny * 0.85;
+        other.vx += dot * nx * 0.85;
+        other.vy += dot * ny * 0.85;
+      }
+    }
+  }
+
   update() {
     let d = dist(this.x, this.y, mouseX, mouseY);
-    let jumpDist = 120; // 觸發驚嚇的滑鼠靠近距離
-    
-    if (d < jumpDist) {
+
+    if (mouseIsPressed && !this.isEvil && d < 260) {
+      // 長按吸引（壞星星不受影響）
+      let ang = atan2(mouseY - this.y, mouseX - this.x);
+      this.vx += cos(ang) * 0.7;
+      this.vy += sin(ang) * 0.7;
+      this.isSurprised = false;
+      this.isSleeping  = false;
+      this.idleTime    = 0;
+    } else if (d < 120) {
+      // 滑鼠靠近驚嚇
+      this.isSleeping = false;
+      this.idleTime   = 0;
       if (!this.isSurprised) {
-        this.isSurprised = true; // 狀態切換為驚嚇
-        // 計算遠離滑鼠的角度，增加爆發速度（往外移跳動）
-        let angle = atan2(this.y - mouseY, this.x - mouseX);
-        this.vx += cos(angle) * 12;
-        this.vy += sin(angle) * 12;
+        this.isSurprised = true;
+        let ang = atan2(this.y - mouseY, this.x - mouseX);
+        this.vx += cos(ang) * 12;
+        this.vy += sin(ang) * 12;
       }
     } else {
       this.isSurprised = false;
-      // 如果滑鼠離開，慢慢恢復原本的移動速度
       this.vx = lerp(this.vx, this.baseVx, 0.05);
       this.vy = lerp(this.vy, this.baseVy, 0.05);
+
+      // 星星自身靜止 OR 滑鼠不動 5 秒 → 睡覺
+      if (sqrt(this.vx ** 2 + this.vy ** 2) < 0.35) {
+        if (++this.idleTime > 360) this.isSleeping = true;
+      } else {
+        this.idleTime   = 0;
+        this.isSleeping = false;
+      }
+      if (mouseIdleFrames >= SLEEP_FRAMES) this.isSleeping = true;
     }
-    
+
+    // 衝擊波環形推力
+    for (let sw of shockwaves) {
+      if (abs(dist(this.x, this.y, sw.x, sw.y) - sw.radius) < 35) {
+        let ang = atan2(this.y - sw.y, this.x - sw.x);
+        this.vx += cos(ang) * 10;
+        this.vy += sin(ang) * 10;
+        this.isSurprised = true;
+        this.isSleeping  = false;
+      }
+    }
+
+    // 速度上限
+    let spd = sqrt(this.vx ** 2 + this.vy ** 2);
+    if (spd > 18) { this.vx = this.vx / spd * 18; this.vy = this.vy / spd * 18; }
+
+    // 自旋（驚嚇時急速旋轉）
+    this.angle += this.isSurprised ? this.rotateSpeed * 8 : this.rotateSpeed;
+
     this.x += this.vx;
     this.y += this.vy;
-    
-    // 碰撞邊界處理，讓星星無縫穿越螢幕邊緣
-    if (this.x < -this.r) this.x = width + this.r;
-    if (this.x > width + this.r) this.x = -this.r;
-    if (this.y < -this.r) this.y = height + this.r;
+
+    // 邊界穿越
+    if (this.x < -this.r)       this.x = width  + this.r;
+    if (this.x > width  + this.r) this.x = -this.r;
+    if (this.y < -this.r)       this.y = height + this.r;
     if (this.y > height + this.r) this.y = -this.r;
   }
-  
+
   display() {
     push();
     translate(this.x, this.y);
-    
-    // 1. 畫出圓弧尖點的星星形狀
-    // 加上發光（光暈）效果
-    drawingContext.shadowBlur = 30; // 設定光暈大小
-    drawingContext.shadowColor = this.color; // 設定光暈顏色與星星相同
-    
+
+    // 呼吸縮放
+    let bs = 1 + sin(frameCount * 0.05 + this.x * 0.1) * 0.06;
+    rotate(this.angle);
+    scale(bs);
+
+    // 星星本體 + 光暈
+    drawingContext.shadowBlur  = 30;
+    drawingContext.shadowColor = this.color;
     fill(this.color);
     noStroke();
     this.drawRoundedStar(0, 0, this.r * 0.45, this.r, this.points);
-    
-    // 畫完星星後清除光暈效果，以免影響眼睛與嘴巴的繪製
     drawingContext.shadowBlur = 0;
-    
-    // 2. 眼睛配置計算
-    let eyeOffsetX = this.r * 0.35;
-    let eyeOffsetY = -this.r * 0.15;
-    
-    // 若受驚嚇，眼白與黑眼球均放大
-    let eyeSize = this.isSurprised ? this.r * 0.55 : this.r * 0.35;
+
+    // 眼睛參數
+    let eyeOffX   = this.r * 0.35;
+    let eyeOffY   = -this.r * 0.15;
+    let eyeSize   = this.isSurprised ? this.r * 0.55 : this.r * 0.35;
     let pupilSize = this.isSurprised ? this.r * 0.28 : this.r * 0.18;
-    
-    let maxPupilOffset = (eyeSize - pupilSize) / 2 * 0.85; // 眼球轉動半徑容許範圍
-    
-    // 計算滑鼠與左右眼的精確世界座標與夾角
-    let leftEyeWorldX = this.x - eyeOffsetX;
-    let leftEyeWorldY = this.y + eyeOffsetY;
-    let angleL = atan2(mouseY - leftEyeWorldY, mouseX - leftEyeWorldX);
-    
-    let rightEyeWorldX = this.x + eyeOffsetX;
-    let rightEyeWorldY = this.y + eyeOffsetY;
-    let angleR = atan2(mouseY - rightEyeWorldY, mouseX - rightEyeWorldX);
-    
-    // 畫左眼 (眼白 + 黑眼球隨滑鼠轉動)
-    fill(255);
-    ellipse(-eyeOffsetX, eyeOffsetY, eyeSize, eyeSize);
-    fill(0);
-    ellipse(-eyeOffsetX + cos(angleL) * maxPupilOffset, eyeOffsetY + sin(angleL) * maxPupilOffset, pupilSize, pupilSize);
-    
-    // 畫右眼 (眼白 + 黑眼球隨滑鼠轉動)
-    fill(255);
-    ellipse(eyeOffsetX, eyeOffsetY, eyeSize, eyeSize);
-    fill(0);
-    ellipse(eyeOffsetX + cos(angleR) * maxPupilOffset, eyeOffsetY + sin(angleR) * maxPupilOffset, pupilSize, pupilSize);
-    
-    // 3. 畫嘴巴
-    if (this.isSurprised) {
-      // 受驚嚇時，嘴巴變圓形 O
+    let maxPOff   = (eyeSize - pupilSize) / 2 * 0.85;
+
+    // 計算眼睛的世界座標（含旋轉），用於眼球追蹤
+    let ca = cos(this.angle), sa = sin(this.angle);
+    let lWx = this.x + ca * (-eyeOffX) - sa * eyeOffY;
+    let lWy = this.y + sa * (-eyeOffX) + ca * eyeOffY;
+    let rWx = this.x + ca * eyeOffX   - sa * eyeOffY;
+    let rWy = this.y + sa * eyeOffX   + ca * eyeOffY;
+    let angL = atan2(mouseY - lWy, mouseX - lWx) - this.angle;
+    let angR = atan2(mouseY - rWy, mouseX - rWx) - this.angle;
+
+    if (this.isSleeping) {
+      // 閉眼橫線
+      stroke(0);
+      strokeWeight(this.r * 0.07);
+      noFill();
+      line(-eyeOffX - eyeSize * 0.4, eyeOffY, -eyeOffX + eyeSize * 0.4, eyeOffY);
+      line( eyeOffX - eyeSize * 0.4, eyeOffY,  eyeOffX + eyeSize * 0.4, eyeOffY);
+      noStroke();
+    } else {
+      // 眼白 + 眼球
+      fill(255);
+      ellipse(-eyeOffX, eyeOffY, eyeSize, eyeSize);
+      ellipse( eyeOffX, eyeOffY, eyeSize, eyeSize);
+      fill(0);
+      ellipse(-eyeOffX + cos(angL) * maxPOff, eyeOffY + sin(angL) * maxPOff, pupilSize, pupilSize);
+      ellipse( eyeOffX + cos(angR) * maxPOff, eyeOffY + sin(angR) * maxPOff, pupilSize, pupilSize);
+
+      // 壞星星：憤怒眉毛
+      if (this.isEvil) {
+        stroke(0);
+        strokeWeight(this.r * 0.07);
+        line(-eyeOffX - eyeSize * 0.4, eyeOffY - eyeSize * 0.55, -eyeOffX + eyeSize * 0.2, eyeOffY - eyeSize * 0.22);
+        line( eyeOffX - eyeSize * 0.2, eyeOffY - eyeSize * 0.22,  eyeOffX + eyeSize * 0.4, eyeOffY - eyeSize * 0.55);
+        noStroke();
+      }
+    }
+
+    // 嘴巴
+    if (this.isSleeping) {
+      // 微張嘴 + Zzz
+      fill(0, 100);
+      noStroke();
+      ellipse(0, this.r * 0.28, this.r * 0.15, this.r * 0.1);
+      fill(255, 240, 100, 200);
+      textSize(this.r * 0.25);
+      textAlign(LEFT, CENTER);
+      text('z z z', this.r * 0.35, -this.r * 0.75);
+    } else if (this.isEvil) {
+      // 向下弧（不爽嘴）
+      noFill();
+      stroke(0);
+      strokeWeight(this.r * 0.05);
+      arc(0, this.r * 0.32, this.r * 0.4, this.r * 0.28, PI, TWO_PI);
+    } else if (this.isSurprised) {
       fill(0);
       noStroke();
       ellipse(0, this.r * 0.25, this.r * 0.3, this.r * 0.4);
     } else {
-      // 一般狀態，笑臉圓弧
       noFill();
       stroke(0);
       strokeWeight(this.r * 0.05);
       arc(0, this.r * 0.15, this.r * 0.4, this.r * 0.4, 0, PI);
     }
-    
+
     pop();
   }
-  
-  // 繪製圓弧角星星的封裝涵式
+
   drawRoundedStar(x, y, radius1, radius2, npoints) {
     let angle = TWO_PI / npoints;
     let halfAngle = angle / 2.0;
     beginShape();
-    // 這裡利用延伸點確保 curveVertex 的頭尾無縫連接滑順
     for (let a = -angle; a < TWO_PI + angle; a += angle) {
-      let sx1 = x + cos(a) * radius2;
-      let sy1 = y + sin(a) * radius2;
-      curveVertex(sx1, sy1);
-      let sx2 = x + cos(a + halfAngle) * radius1;
-      let sy2 = y + sin(a + halfAngle) * radius1;
-      curveVertex(sx2, sy2);
+      curveVertex(x + cos(a) * radius2,             y + sin(a) * radius2);
+      curveVertex(x + cos(a + halfAngle) * radius1, y + sin(a + halfAngle) * radius1);
     }
     endShape();
   }
+}
+
+// ─── 衝擊波類別 ──────────────────────────────────────────────
+class Shockwave {
+  constructor(x, y) {
+    this.x = x; this.y = y;
+    this.radius    = 0;
+    this.maxRadius = 350;
+    this.speed     = 12;
+    this.alpha     = 255;
+  }
+
+  update() {
+    this.radius += this.speed;
+    this.alpha = map(this.radius, 0, this.maxRadius, 255, 0);
+  }
+
+  display() {
+    noFill();
+    // 外圈柔光
+    stroke(255, 220, 50, this.alpha * 0.35);
+    strokeWeight(14);
+    ellipse(this.x, this.y, this.radius * 2, this.radius * 2);
+    // 內圈銳邊
+    stroke(255, 255, 120, this.alpha);
+    strokeWeight(3);
+    ellipse(this.x, this.y, this.radius * 2, this.radius * 2);
+  }
+
+  isDone() { return this.radius >= this.maxRadius; }
 }
